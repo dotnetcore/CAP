@@ -28,6 +28,6 @@ deploy:
   on:
     appveyor_repo_tag: true
   api_key:
-    secure: Q1wqF+LkkmABBflkQILr0cJidpEsD/ov1qoGrWGh9LdPZTZytIaxo+98mGndD/Ip
+    secure: CW54xwI8VL8bRoyVwZAyCHuCkwEO3jMvr8Hm1ETHRapqkSKSWxRTajRIGsUTbRvU
   skip_symbols: false
   artifact: '/artifacts\/.+\.s?nupkg/'
