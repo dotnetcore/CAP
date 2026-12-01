@@ -12,8 +12,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="AWSSDK.SimpleNotificationService" Version="4.0.3.8" />
-    <PackageReference Include="AWSSDK.SQS" Version="4.0.3.8" />
+    <PackageReference Include="AWSSDK.SimpleNotificationService" Version="4.0.100.26" />
+    <PackageReference Include="AWSSDK.SQS" Version="4.0.100.26" />
   </ItemGroup>
 
   <ItemGroup>
