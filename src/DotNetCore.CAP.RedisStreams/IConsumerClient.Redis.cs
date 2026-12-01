@@ -46,12 +46,7 @@ internal class RedisConsumerClient(
     {
         _ = ListeningForMessagesAsync(timeout, cancellationToken);
 
-        while (true)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            cancellationToken.WaitHandle.WaitOne(timeout);
-        }
-        // ReSharper disable once FunctionNeverReturns
+        return Task.Delay(Timeout.Infinite, cancellationToken);
     }
 
     public async Task CommitAsync(object? sender)
@@ -99,7 +94,7 @@ internal class RedisConsumerClient(
 
                     if (_groupConcurrent > 0)
                     {
-                        _semaphore.Wait();
+                        await _semaphore.WaitAsync().ConfigureAwait(false);
                         _ = Task.Run(() => ConsumeAsync(position, stream, entry)).ConfigureAwait(false);
                     }
                     else

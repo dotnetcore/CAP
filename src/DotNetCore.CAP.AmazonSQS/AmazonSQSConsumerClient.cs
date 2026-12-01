@@ -117,8 +117,7 @@ internal sealed class AmazonSQSConsumerClient : IConsumerClient
             }
             else
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                cancellationToken.WaitHandle.WaitOne(timeout);
+                await Task.Delay(timeout, cancellationToken).ConfigureAwait(false);
             }
         }
     }

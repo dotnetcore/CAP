@@ -220,7 +220,7 @@ public class Dispatcher : IDispatcher
                 try
                 {
                     await ProcessScheduledMessagesAsync().ConfigureAwait(false);
-                    _tasksCts.Token.WaitHandle.WaitOne(100);
+                    await Task.Delay(100, _tasksCts.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {

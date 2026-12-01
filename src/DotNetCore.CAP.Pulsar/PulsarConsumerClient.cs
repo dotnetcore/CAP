@@ -62,7 +62,7 @@ internal sealed class PulsarConsumerClient : IConsumerClient
 
                 if (_groupConcurrent > 0)
                 {
-                    _semaphore.Wait(cancellationToken);
+                    await _semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
                     _ = Task.Run(ConsumeAsync, cancellationToken).ConfigureAwait(false);
                 }
                 else

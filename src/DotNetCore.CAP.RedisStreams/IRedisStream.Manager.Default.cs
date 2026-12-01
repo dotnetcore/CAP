@@ -55,7 +55,7 @@ internal class RedisStreamManager(
 
             yield return result;
 
-            token.WaitHandle.WaitOne(pollDelay);
+            await Task.Delay(pollDelay, token).ConfigureAwait(false);
         }
     }
 
@@ -76,7 +76,7 @@ internal class RedisStreamManager(
             //Once we consumed our history of pending messages, we can break the loop.
             if (result.All(s => s.Entries.Length < _options.StreamEntriesCount)) break;
 
-            token.WaitHandle.WaitOne(pollDelay);
+            await Task.Delay(pollDelay, token).ConfigureAwait(false);
         }
     }
 
