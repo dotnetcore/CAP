@@ -1,0 +1,102 @@
+name: Build
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build, test and pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: cap_ci
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      Cap_MySql_ConnectionString: Server=127.0.0.1;Database=cap_test;Uid=root;Pwd=cap_ci;Allow User Variables=True;SslMode=None;AllowPublicKeyRetrieval=True
+      DOTNET_NOLOGO: 'true'
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Start NATS JetStream
+        run: |
+          docker run --detach --name cap-nats \
+            --publish 127.0.0.1:4222:4222 --publish 127.0.0.1:8222:8222 \
+            nats:2.10.22 --jetstream --http_port 8222
+          curl --fail --silent --show-error --retry 15 --retry-all-errors --retry-delay 1 --max-time 5 \
+            'http://127.0.0.1:8222/healthz?js-enabled-only=true'
+
+      - name: Install Flubu
+        run: dotnet tool install --global FlubuCore.Tool --version 10.1.0 --allow-roll-forward
+
+      - name: Build, test and pack
+        run: flubu
+
+      - name: Upload NuGet packages
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: nuget-packages
+          path: |
+            artifacts/*.nupkg
+            artifacts/*.snupkg
+          if-no-files-found: error
+
+  publish:
+    name: Publish to NuGet.org
+    if: github.repository == 'dotnetcore/CAP' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: nuget-packages
+          path: artifacts
+
+      - name: Log in to NuGet.org
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        id: nuget-login
+        with:
+          user: savorboard
+
+      - name: Push NuGet packages and symbols
+        env:
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+        run: |
+          source=https://api.nuget.org/v3/index.json
+          dotnet nuget push 'artifacts/*.nupkg' --source "$source" \
+            --api-key "$NUGET_API_KEY" --skip-duplicate --no-symbols
+          # Retry symbols even when the corresponding package was already pushed.
+          dotnet nuget push 'artifacts/*.snupkg' --source "$source" \
+            --api-key "$NUGET_API_KEY" --symbol-api-key "$NUGET_API_KEY" --skip-duplicate

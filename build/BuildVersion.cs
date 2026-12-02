@@ -24,7 +24,7 @@
 
         public string VersionWithSuffix()
         {
-            return Version() + (Suffix == null ? string.Empty : $"-{Suffix}");
+            return VersionWithoutQuality() + (Suffix == null ? string.Empty : $"-{Suffix}");
         }
     }
 }
