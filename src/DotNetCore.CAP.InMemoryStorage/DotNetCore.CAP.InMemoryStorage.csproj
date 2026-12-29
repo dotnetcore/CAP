@@ -9,5 +9,9 @@
   <ItemGroup>
     <ProjectReference Include="..\DotNetCore.CAP\DotNetCore.CAP.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DotNetCore.CAP.Test" />
+  </ItemGroup>
  
 </Project>

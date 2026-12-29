@@ -265,13 +265,9 @@ public class MongoDBDataStorage : IDataStorage
                            x.StatusName == nameof(StatusName.Scheduled)))
             .Limit(200)
             .ToListAsync().ConfigureAwait(false);
-        return queryResult.Select(x => new MediumMessage
-        {
-            DbId = x.Id.ToString(),
-            Origin = _serializer.Deserialize(x.Content)!,
-            Retries = x.Retries,
-            Added = x.Added
-        }).ToList();
+        return await ReadRetryMessagesAsync(
+            queryResult.Select(x => (x.Id, x.Content, x.Retries, x.Added)),
+            id => SetUnreadablePublishedMessageAsideAsync(id)).ConfigureAwait(false);
     }
 
     public async Task<IEnumerable<MediumMessage>> GetReceivedMessagesOfNeedRetry(TimeSpan lookbackSeconds)
@@ -286,13 +282,9 @@ public class MongoDBDataStorage : IDataStorage
                            x.StatusName == nameof(StatusName.Scheduled)))
             .Limit(200)
             .ToListAsync().ConfigureAwait(false);
-        return queryResult.Select(x => new MediumMessage
-        {
-            DbId = x.Id.ToString(),
-            Origin = _serializer.Deserialize(x.Content)!,
-            Retries = x.Retries,
-            Added = x.Added
-        }).ToList();
+        return await ReadRetryMessagesAsync(
+            queryResult.Select(x => (x.Id, x.Content, x.Retries, x.Added)),
+            id => SetUnreadableReceivedMessageAsideAsync(id)).ConfigureAwait(false);
     }
 
     public async Task<int> DeleteReceivedMessageAsync(long id)
@@ -380,5 +372,62 @@ public class MongoDBDataStorage : IDataStorage
     public IMonitoringApi GetMonitoringApi()
     {
         return new MongoDBMonitoringApi(_client, _options, _serializer);
+    }
+
+    private async Task<List<MediumMessage>> ReadRetryMessagesAsync(
+        IEnumerable<(long Id, string Content, int Retries, DateTime Added)> rows,
+        Func<long, Task> setAsideAsync)
+    {
+        var messages = new List<MediumMessage>();
+        foreach (var row in rows)
+        {
+            var dbId = row.Id.ToString();
+            if (RetryMessageHelper.TryDeserialize(_serializer, row.Content, out var origin, out var error))
+            {
+                messages.Add(new MediumMessage
+                {
+                    DbId = dbId,
+                    Origin = origin!,
+                    Retries = row.Retries,
+                    Added = row.Added
+                });
+            }
+            else
+            {
+                RetryMessageHelper.LogUnreadableRetryMessage(_logger, dbId, error!);
+                try
+                {
+                    await setAsideAsync(row.Id).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    RetryMessageHelper.LogSetAsideFailure(_logger, dbId, ex);
+                }
+            }
+        }
+
+        return messages;
+    }
+
+    private async Task SetUnreadablePublishedMessageAsideAsync(long id)
+    {
+        var collection = _database.GetCollection<PublishedMessage>(_options.Value.PublishedCollection);
+        var updateDef = Builders<PublishedMessage>.Update
+            .Set(x => x.Retries, _capOptions.Value.FailedRetryCount)
+            .Set(x => x.ExpiresAt, DateTime.Now.AddSeconds(_capOptions.Value.FailedMessageExpiredAfter))
+            .Set(x => x.StatusName, nameof(StatusName.Failed));
+
+        await collection.UpdateOneAsync(x => x.Id == id, updateDef).ConfigureAwait(false);
+    }
+
+    private async Task SetUnreadableReceivedMessageAsideAsync(long id)
+    {
+        var collection = _database.GetCollection<ReceivedMessage>(_options.Value.ReceivedCollection);
+        var updateDef = Builders<ReceivedMessage>.Update
+            .Set(x => x.Retries, _capOptions.Value.FailedRetryCount)
+            .Set(x => x.ExpiresAt, DateTime.Now.AddSeconds(_capOptions.Value.FailedMessageExpiredAfter))
+            .Set(x => x.StatusName, nameof(StatusName.Failed));
+
+        await collection.UpdateOneAsync(x => x.Id == id, updateDef).ConfigureAwait(false);
     }
 }

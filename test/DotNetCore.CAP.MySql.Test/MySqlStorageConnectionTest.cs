@@ -4,6 +4,7 @@ using DotNetCore.CAP.Internal;
 using DotNetCore.CAP.Messages;
 using DotNetCore.CAP.Persistence;
 using DotNetCore.CAP.Serialization;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Xunit;
 
@@ -22,7 +23,8 @@ namespace DotNetCore.CAP.MySql.Test
             var capOptions = GetService<IOptions<CapOptions>>();
             var initializer = GetService<IStorageInitializer>();
             _snowflakeId = GetService<ISnowflakeId>();
-            _storage = new MySqlDataStorage(options, capOptions, initializer, serializer, _snowflakeId);
+            var logger = GetService<ILogger<MySqlDataStorage>>();
+            _storage = new MySqlDataStorage(options, capOptions, initializer, serializer, _snowflakeId, logger);
         }
 
         [Fact]
