@@ -322,7 +322,7 @@ For distributed environments, the dashboard supports service discovery to view d
 
 ## Contribute
 
-We welcome contributions! Participating in discussions, reporting issues, and submitting pull requests are all great ways to help. Please read our [contributing guidelines](CONTRIBUTING.md) (we can create this file if it doesn't exist) to get started.
+We welcome contributions! Participating in discussions, reporting issues, and submitting pull requests are all great ways to help. Please read our [code of conduct](code-of-conduct.md) and use the [issue templates](https://github.com/dotnetcore/CAP/issues/new/choose) or the [pull request template](.github/pull_request_template.md) to get started.
 
 ### License
 
