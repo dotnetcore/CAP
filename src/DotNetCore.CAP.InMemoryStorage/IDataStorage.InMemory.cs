@@ -62,6 +62,7 @@ internal class InMemoryStorage : IDataStorage
     public Task ChangePublishStateAsync(MediumMessage message, StatusName state, object? dbTransaction = null)
     {
         PublishedMessages[message.DbId].StatusName = state;
+        PublishedMessages[message.DbId].Retries = message.Retries;
         PublishedMessages[message.DbId].ExpiresAt = message.ExpiresAt;
         PublishedMessages[message.DbId].Content = _serializer.Serialize(message.Origin);
         return Task.CompletedTask;
@@ -70,6 +71,7 @@ internal class InMemoryStorage : IDataStorage
     public Task ChangeReceiveStateAsync(MediumMessage message, StatusName state)
     {
         ReceivedMessages[message.DbId].StatusName = state;
+        ReceivedMessages[message.DbId].Retries = message.Retries;
         ReceivedMessages[message.DbId].ExpiresAt = message.ExpiresAt;
         ReceivedMessages[message.DbId].Content = _serializer.Serialize(message.Origin);
         return Task.CompletedTask;
