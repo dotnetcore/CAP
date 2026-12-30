@@ -22,4 +22,8 @@
     <ProjectReference Include="..\DotNetCore.CAP\DotNetCore.CAP.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="DotNetCore.CAP.PostgreSql.Test" />
+  </ItemGroup>
+
 </Project>

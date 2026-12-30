@@ -13,6 +13,7 @@ using DotNetCore.CAP.Messages;
 using DotNetCore.CAP.Monitoring;
 using DotNetCore.CAP.Persistence;
 using DotNetCore.CAP.Serialization;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace DotNetCore.CAP.InMemoryStorage;
@@ -22,12 +23,18 @@ internal class InMemoryStorage : IDataStorage
     private readonly IOptions<CapOptions> _capOptions;
     private readonly ISerializer _serializer;
     private readonly ISnowflakeId _snowflakeId;
+    private readonly ILogger _logger;
 
-    public InMemoryStorage(IOptions<CapOptions> capOptions, ISerializer serializer, ISnowflakeId snowflakeId)
+    public InMemoryStorage(
+        IOptions<CapOptions> capOptions,
+        ISerializer serializer,
+        ISnowflakeId snowflakeId,
+        ILogger<InMemoryStorage> logger)
     {
         _capOptions = capOptions;
         _serializer = serializer;
         _snowflakeId = snowflakeId;
+        _logger = logger;
     }
 
     public static ConcurrentDictionary<string, MemoryMessage> PublishedMessages { get; } = new();
@@ -185,31 +192,12 @@ internal class InMemoryStorage : IDataStorage
 
     public Task<IEnumerable<MediumMessage>> GetPublishedMessagesOfNeedRetry(TimeSpan lookbackSeconds)
     {
-        IEnumerable<MediumMessage> result = PublishedMessages.Values
-            .Where(x => x.Retries < _capOptions.Value.FailedRetryCount
-                        && x.Added < DateTime.Now.Subtract(lookbackSeconds)
-                        && (x.StatusName == StatusName.Scheduled || x.StatusName == StatusName.Failed))
-            .Take(200)
-            .Select(x => (MediumMessage)x).ToList();
-
-        //foreach (var message in result)
-        //{
-        //    message.Origin = _serializer.DeserializeAsync(message.Content)!;
-        //}
-
-        return Task.FromResult(result);
+        return Task.FromResult(GetRetryMessages(PublishedMessages, lookbackSeconds));
     }
 
     public Task<IEnumerable<MediumMessage>> GetReceivedMessagesOfNeedRetry(TimeSpan lookbackSeconds)
     {
-        IEnumerable<MediumMessage> result = ReceivedMessages.Values
-            .Where(x => x.Retries < _capOptions.Value.FailedRetryCount
-                        && x.Added < DateTime.Now.Subtract(lookbackSeconds)
-                        && (x.StatusName == StatusName.Scheduled || x.StatusName == StatusName.Failed))
-            .Take(200)
-            .Select(x => (MediumMessage)x).ToList();
-
-        return Task.FromResult(result);
+        return Task.FromResult(GetRetryMessages(ReceivedMessages, lookbackSeconds));
     }
 
     public Task<int> DeleteReceivedMessageAsync(long id)
@@ -239,5 +227,48 @@ internal class InMemoryStorage : IDataStorage
     public IMonitoringApi GetMonitoringApi()
     {
         return new InMemoryMonitoringApi();
+    }
+
+    private IEnumerable<MediumMessage> GetRetryMessages(
+        ConcurrentDictionary<string, MemoryMessage> store,
+        TimeSpan lookbackSeconds)
+    {
+        var messages = new List<MediumMessage>();
+        var candidates = store.Values
+            .Where(x => x.Retries < _capOptions.Value.FailedRetryCount
+                        && x.Added < DateTime.Now.Subtract(lookbackSeconds)
+                        && (x.StatusName == StatusName.Scheduled || x.StatusName == StatusName.Failed))
+            .Take(200)
+            .ToList();
+
+        foreach (var item in candidates)
+        {
+            if (RetryMessageHelper.TryDeserialize(_serializer, item.Content, out var origin, out var error))
+            {
+                messages.Add(new MediumMessage
+                {
+                    DbId = item.DbId,
+                    Origin = origin!,
+                    Content = item.Content,
+                    Retries = item.Retries,
+                    Added = item.Added,
+                    ExpiresAt = item.ExpiresAt
+                });
+            }
+            else
+            {
+                RetryMessageHelper.LogUnreadableRetryMessage(_logger, item.DbId, error!);
+                SetUnreadableRetryMessageAside(item);
+            }
+        }
+
+        return messages;
+    }
+
+    private void SetUnreadableRetryMessageAside(MemoryMessage message)
+    {
+        message.StatusName = StatusName.Failed;
+        message.Retries = _capOptions.Value.FailedRetryCount;
+        message.ExpiresAt = DateTime.Now.AddSeconds(_capOptions.Value.FailedMessageExpiredAfter);
     }
 }

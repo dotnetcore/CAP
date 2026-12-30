@@ -12,6 +12,7 @@ using DotNetCore.CAP.Monitoring;
 using DotNetCore.CAP.Persistence;
 using DotNetCore.CAP.Serialization;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Npgsql;
 
@@ -27,19 +28,22 @@ public class PostgreSqlDataStorage : IDataStorage
     private readonly string _recName;
     private readonly ISerializer _serializer;
     private readonly ISnowflakeId _snowflakeId;
+    private readonly ILogger _logger;
 
     public PostgreSqlDataStorage(
         IOptions<PostgreSqlOptions> options,
         IOptions<CapOptions> capOptions,
         IStorageInitializer initializer,
         ISerializer serializer,
-        ISnowflakeId snowflakeId)
+        ISnowflakeId snowflakeId,
+        ILogger<PostgreSqlDataStorage> logger)
     {
         _capOptions = capOptions;
         _initializer = initializer;
         _options = options;
         _serializer = serializer;
         _snowflakeId = snowflakeId;
+        _logger = logger;
         _pubName = initializer.GetPublishedTableName();
         _recName = initializer.GetReceivedTableName();
         _lockName = initializer.GetLockTableName();
@@ -364,20 +368,61 @@ public class PostgreSqlDataStorage : IDataStorage
         var result = await connection.ExecuteReaderAsync(sql, async reader =>
         {
             var messages = new List<MediumMessage>();
+            var unreadable = new List<(string Id, Exception Error)>();
             while (await reader.ReadAsync().ConfigureAwait(false))
             {
-                messages.Add(new MediumMessage
+                var dbId = reader.GetInt64(0).ToString();
+                var content = reader.IsDBNull(1) ? null : reader.GetString(1);
+                if (RetryMessageHelper.TryDeserialize(_serializer, content, out var origin, out var error))
                 {
-                    DbId = reader.GetInt64(0).ToString(),
-                    Origin = _serializer.Deserialize(reader.GetString(1))!,
-                    Retries = reader.GetInt32(2),
-                    Added = reader.GetDateTime(3)
-                });
+                    messages.Add(new MediumMessage
+                    {
+                        DbId = dbId,
+                        Origin = origin!,
+                        Retries = reader.GetInt32(2),
+                        Added = reader.GetDateTime(3)
+                    });
+                }
+                else
+                {
+                    unreadable.Add((dbId, error!));
+                }
             }
 
-            return messages;
+            return (messages, unreadable);
         }, sqlParams: sqlParams).ConfigureAwait(false);
 
-        return result;
+        foreach (var (id, error) in result.unreadable)
+        {
+            RetryMessageHelper.LogUnreadableRetryMessage(_logger, id, error);
+            try
+            {
+                await SetUnreadableRetryMessageAsideAsync(tableName, id).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                RetryMessageHelper.LogSetAsideFailure(_logger, id, ex);
+            }
+        }
+
+        return result.messages;
+    }
+
+    private async Task SetUnreadableRetryMessageAsideAsync(string tableName, string id)
+    {
+        var sql =
+            $"UPDATE {tableName} SET \"Retries\"=@Retries,\"ExpiresAt\"=@ExpiresAt,\"StatusName\"=@StatusName WHERE \"Id\"=@Id";
+
+        object[] sqlParams =
+        {
+            new NpgsqlParameter("@Id", long.Parse(id)),
+            new NpgsqlParameter("@Retries", _capOptions.Value.FailedRetryCount),
+            new NpgsqlParameter("@ExpiresAt", DateTime.Now.AddSeconds(_capOptions.Value.FailedMessageExpiredAfter)),
+            new NpgsqlParameter("@StatusName", nameof(StatusName.Failed))
+        };
+
+        await using var connection = _options.Value.CreateConnection();
+        await using var _ = connection.ConfigureAwait(false);
+        await connection.ExecuteNonQueryAsync(sql, sqlParams: sqlParams).ConfigureAwait(false);
     }
 }
